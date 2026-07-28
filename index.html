@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Global City Explorer - Browser Storage Version</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 min-h-screen text-gray-800 p-6">
+
+    <div class="max-w-6xl mx-auto space-y-8">
+        <header class="text-center">
+            <h1 class="text-3xl font-bold text-blue-700">🏆 Global City Explorer (Client-Storage)</h1>
+            <p class="text-gray-600 mt-2">AI Middleware & LocalStorage Integrated System</p>
+        </header>
+
+        <!-- Form Area (등록/수정) -->
+        <div class="bg-white p-6 rounded-xl shadow-md border relative" id="formContainer">
+            <!-- Loading Overlay -->
+            <div id="loadingOverlay" class="hidden absolute inset-0 bg-white/80 backdrop-blur-sm z-50 flex flex-col items-center justify-center rounded-xl">
+                <div class="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+                <p class="mt-4 font-semibold text-blue-800" id="loadingText">AI 분석 및 데이터를 처리 중입니다... (10~30초 소요)</p>
+            </div>
+
+            <h2 class="text-xl font-bold mb-4 border-b pb-2 text-gray-700" id="formTitle">도시 정보 등록</h2>
+
+            <form id="cityForm" class="space-y-4">
+                <input type="hidden" id="editId" value="">
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-sm font-medium">도시명 (City Name)</label>
+                        <input type="text" id="cityName" required class="w-full border rounded p-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium">국가명 (Country)</label>
+                        <input type="text" id="country" required class="w-full border rounded p-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium">명소 이미지 업로드 (최대 5MB, JPG/PNG/WEBP)</label>
+                    <input type="file" id="imageInput" accept="image/*" class="w-full border rounded p-2 text-sm">
+                    <div class="mt-2 flex items-center gap-4">
+                        <div id="previewContainer" class="hidden w-32 h-32 border rounded overflow-hidden">
+                            <img id="imagePreview" src="" class="w-full h-full object-cover">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex gap-2">
+                    <button type="button" id="btnFetchAi" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 font-medium text-sm">
+                        🤖 AI 분석 및 정보 자동 채우기
+                    </button>
+                    <button type="button" id="btnRefetchAi" class="hidden bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700 font-medium text-sm">
+                        🔄 AI에서 모든 정보 다시 불러오기 (Re-fetch)
+                    </button>
+                </div>
+
+                <!-- AI 결과 및 편집 영역 -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 p-4 rounded-lg">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-600">도시 소개 (City Description)</label>
+                        <textarea id="cityDesc" rows="3" class="w-full border rounded p-2 text-sm"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-600">국가 흥미로운 사실 (Country Info)</label>
+                        <textarea id="countryInfo" rows="3" class="w-full border rounded p-2 text-sm"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-600">이미지 분석 설명 (Vision Description)</label>
+                        <textarea id="imageDesc" rows="2" class="w-full border rounded p-2 text-sm"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-600">키워드 (배열 포맷 문자열)</label>
+                        <input type="text" id="keywords" placeholder='["태그1", "태그2", "태그3"]' class="w-full border rounded p-2 text-sm">
+                    </div>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" id="btnCancelEdit" class="hidden bg-gray-400 text-white px-5 py-2 rounded hover:bg-gray-500 font-medium">취소</button>
+                    <button type="submit" id="btnSubmit" class="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 font-medium">최종 저장</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Filter Area -->
+        <div class="flex justify-between items-center bg-white p-4 rounded-xl shadow-sm border">
+            <div class="flex items-center gap-2">
+                <span class="font-semibold text-gray-700">현재 필터:</span>
+                <span id="activeFilter" class="bg-blue-100 text-blue-800 text-sm font-semibold px-2.5 py-0.5 rounded">전체 보기</span>
+                <button id="btnClearFilter" class="hidden text-xs text-red-500 underline ml-2">필터 해제</button>
+            </div>
+            <div class="text-sm text-gray-500" id="totalCount">총 0개 항목</div>
+        </div>
+
+        <!-- Cards List Area -->
+        <div id="cardsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+    </div>
+
+    <script>
+        const AI_API_BASE = 'http://localhost:3000/api';
+        const STORAGE_KEY = 'city_contents';
+
+        let currentFilter = null;
+        let selectedFile = null;
+        let base64ImageData = ""; // 업로드된 이미지를 Base64로 저장
+
+        // --- DOM Elements ---
+        const cityForm = document.getElementById('cityForm');
+        const editId = document.getElementById('editId');
+        const cityName = document.getElementById('cityName');
+        const country = document.getElementById('country');
+        const imageInput = document.getElementById('imageInput');
+        const previewContainer = document.getElementById('previewContainer');
+        const imagePreview = document.getElementById('imagePreview');
+        const cityDesc = document.getElementById('cityDesc');
+        const countryInfo = document.getElementById('countryInfo');
+        const imageDesc = document.getElementById('imageDesc');
+        const keywords = document.getElementById('keywords');
+        
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        const btnFetchAi = document.getElementById('btnFetchAi');
+        const btnRefetchAi = document.getElementById('btnRefetchAi');
+        const btnCancelEdit = document.getElementById('btnCancelEdit');
+        const formTitle = document.getElementById('formTitle');
+
+        // --- LocalStorage DAO ---
+        function getStorageData() {
+            const data = localStorage.getItem(STORAGE_KEY);
+            return data ? JSON.parse(data) : [];
+        }
+
+        function saveStorageData(data) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        }
+
+        // --- Form Controls & Lock ---
+        function setFormLock(lock, message = "") {
+            document.querySelectorAll('#cityForm input, #cityForm textarea, #cityForm button').forEach(el => {
+                el.disabled = lock;
+            });
+            if (lock) {
+                loadingOverlay.classList.remove('hidden');
+                if (message) document.getElementById('loadingText').innerText = message;
+            } else {
+                loadingOverlay.classList.add('hidden');
+            }
+        }
+
+        // 🛡️ 유효성 검사: 파일 선택 시 용량(5MB) 및 확장자 검사
+        imageInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            // 1. 용량 검사 (5MB 제한)
+            if (file.size > 5 * 1024 * 1024) {
+                alert("이미지 파일 용량은 5MB를 초과할 수 없습니다.");
+                imageInput.value = "";
+                return;
+            }
+
+            // 2. 확장자 검사
+            const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+            if (!allowedTypes.includes(file.type)) {
+                alert("허용되지 않는 파일 형식입니다. (.jpg, .jpeg, .png, .webp만 가능)");
+                imageInput.value = "";
+                return;
+            }
+
+            selectedFile = file;
+
+            // 이미지를 Base64로 변환하여 미리보기 및 저장 준비
+            const reader = new FileReader();
+            reader.onload = (evt) => {
+                base64ImageData = evt.target.result;
+                imagePreview.src = base64ImageData;
+                previewContainer.classList.remove('hidden');
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // --- AI API 통신 로직 ---
+        async function runAiPipeline() {
+            if (!cityName.value || !country.value) {
+                alert("도시명과 국가명을 먼저 입력하십시오.");
+                return;
+            }
+
+            setFormLock(true, "AI 모델이 텍스트 및 이미지를 분석 중입니다...");
+
+            try {
+                // 1. Text AI 호출
+                const textRes = await fetch(`${AI_API_BASE}/generate-text`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ city_name: cityName.value, country: country.value })
+                });
+                const textData = await textRes.json();
+                if (textRes.ok) {
+                    cityDesc.value = textData.city_description;
+                    countryInfo.value = textData.country_info;
+                }
+
+                // 2. Vision AI 호출
+                if (selectedFile) {
+                    const formData = new FormData();
+                    formData.append('city_name', cityName.value);
+                    formData.append('country', country.value);
+                    formData.append('image', selectedFile);
+
+                    const visionRes = await fetch(`${AI_API_BASE}/analyze-image`, {
+                        method: 'POST',
+                        body: formData
+                    });
+                    const visionData = await visionRes.json();
+
+                    if (visionRes.ok) {
+                        imageDesc.value = visionData.description;
+                        keywords.value = visionData.keywords; // JSON 포맷의 문자열 배열[cite: 1, 2]
+                    }
+                }
+            } catch (err) {
+                alert("AI 미들웨어 통신 실패: Ollama 및 ai-api 서버가 동작 중인지 확인하십시오.");
+            } finally {
+                setFormLock(false);
+            }
+        }
+
+        btnFetchAi.addEventListener('click', runAiPipeline);
+        btnRefetchAi.addEventListener('click', runAiPipeline);
+
+        // --- CRUD Actions (LocalStorage 연동) ---
+
+        // 1. Create & Update
+        cityForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+
+            const isEdit = !!editId.value;
+            const storageData = getStorageData();
+
+            if (!base64ImageData && !isEdit) {
+                alert("명소 이미지를 선택해야 합니다.");
+                return;
+            }
+
+            if (isEdit) {
+                // Update
+                const targetIndex = storageData.findIndex(item => item.id == editId.value);
+                if (targetIndex !== -1) {
+                    storageData[targetIndex] = {
+                        ...storageData[targetIndex],
+                        city_name: cityName.value,
+                        country: country.value,
+                        city_description: cityDesc.value,
+                        country_info: countryInfo.value,
+                        image_description: imageDesc.value,
+                        keywords: keywords.value,
+                        image_path: base64ImageData || storageData[targetIndex].image_path,
+                        updated_at: new Date().toISOString()
+                    };
+                }
+                alert("도시 정보가 성공적으로 수정되었습니다.");
+            } else {
+                // Create
+                const newItem = {
+                    id: Date.now(),
+                    city_name: cityName.value,
+                    country: country.value,
+                    city_description: cityDesc.value,
+                    country_info: countryInfo.value,
+                    image_description: imageDesc.value,
+                    keywords: keywords.value,
+                    image_path: base64ImageData,
+                    created_at: new Date().toISOString()
+                };
+                storageData.unshift(newItem);
+                alert("새로운 도시 정보가 등록되었습니다.");
+            }
+
+            saveStorageData(storageData);
+            resetForm();
+            renderCards();
+        });
+
+        // 2. Read (목록 표시 및 해시태그 필터링)
+        function renderCards() {
+            const grid = document.getElementById('cardsGrid');
+            grid.innerHTML = '';
+
+            const allData = getStorageData();
+            let filtered = allData;
+
+            if (currentFilter) {
+                filtered = allData.filter(item => {
+                    try {
+                        const kwArr = typeof item.keywords === 'string' ? JSON.parse(item.keywords) : item.keywords;
+                        return Array.isArray(kwArr) && kwArr.includes(currentFilter);
+                    } catch (e) {
+                        return false;
+                    }
+                });
+            }
+
+            document.getElementById('totalCount').innerText = `총 ${filtered.length}개 항목`;
+
+            filtered.forEach(item => {
+                let kwArray = [];
+                try {
+                    kwArray = typeof item.keywords === 'string' ? JSON.parse(item.keywords) : item.keywords;
+                } catch(e) { kwArray = []; }
+
+                const card = document.createElement('div');
+                card.className = "bg-white rounded-xl shadow-md border overflow-hidden flex flex-col justify-between";
+                card.innerHTML = `
+                    <div>
+                        <img src="${item.image_path}" class="w-full h-48 object-cover">
+                        <div class="p-4 space-y-2">
+                            <div class="flex justify-between items-center">
+                                <h3 class="text-lg font-bold">${item.city_name} <span class="text-sm font-normal text-gray-500">(${item.country})</span></h3>
+                            </div>
+                            <p class="text-xs text-gray-600 line-clamp-2"><strong>도시 소개:</strong> ${item.city_description}</p>
+                            <p class="text-xs text-gray-600 line-clamp-2"><strong>국가 정보:</strong> ${item.country_info}</p>
+                            <p class="text-xs text-gray-500 line-clamp-2"><strong>이미지 분석:</strong> ${item.image_description}</p>
+                            
+                            <div class="flex flex-wrap gap-1 pt-2">
+                                ${Array.isArray(kwArray) ? kwArray.map(kw => `
+                                    <button onclick="setFilter('${kw}')" class="text-xs bg-blue-50 text-blue-600 hover:bg-blue-100 px-2 py-1 rounded-full font-medium">
+                                        #${kw}
+                                    </button>
+                                `).join('') : ''}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="p-4 border-t bg-gray-50 flex justify-end gap-2">
+                        <button onclick="prepareEdit(${item.id})" class="text-xs bg-yellow-500 text-white px-3 py-1.5 rounded hover:bg-yellow-600 font-medium">수정</button>
+                        <button onclick="deleteItem(${item.id})" class="text-xs bg-red-500 text-white px-3 py-1.5 rounded hover:bg-red-600 font-medium">삭제</button>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        // 3. Update 준비
+        window.prepareEdit = function(id) {
+            const allData = getStorageData();
+            const item = allData.find(d => d.id == id);
+            if (!item) return;
+
+            editId.value = item.id;
+            cityName.value = item.city_name;
+            country.value = item.country;
+            cityDesc.value = item.city_description;
+            countryInfo.value = item.country_info;
+            imageDesc.value = item.image_description;
+            keywords.value = item.keywords;
+
+            base64ImageData = item.image_path;
+            imagePreview.src = item.image_path;
+            previewContainer.classList.remove('hidden');
+
+            formTitle.innerText = `도시 정보 수정 (ID: ${item.id})`;
+            btnFetchAi.classList.add('hidden');
+            btnRefetchAi.classList.remove('hidden');
+            btnCancelEdit.classList.remove('hidden');
+
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
+
+        // 4. Delete[cite: 1]
+        window.deleteItem = function(id) {
+            if (!confirm("정말로 이 도시 정보를 삭제하시겠습니까?")) return;
+
+            let allData = getStorageData();
+            allData = allData.filter(item => item.id != id);
+            saveStorageData(allData);
+
+            alert("삭제되었습니다.");
+            renderCards();
+        };
+
+        // Filter Actions[cite: 1]
+        window.setFilter = function(tag) {
+            currentFilter = tag;
+            document.getElementById('activeFilter').innerText = `#${tag}`;
+            document.getElementById('btnClearFilter').classList.remove('hidden');
+            renderCards();
+        };
+
+        document.getElementById('btnClearFilter').addEventListener('click', () => {
+            currentFilter = null;
+            document.getElementById('activeFilter').innerText = '전체 보기';
+            document.getElementById('btnClearFilter').classList.add('hidden');
+            renderCards();
+        });
+
+        function resetForm() {
+            cityForm.reset();
+            editId.value = '';
+            selectedFile = null;
+            base64ImageData = "";
+            previewContainer.classList.add('hidden');
+            formTitle.innerText = '도시 정보 등록';
+            btnFetchAi.classList.remove('hidden');
+            btnRefetchAi.classList.add('hidden');
+            btnCancelEdit.classList.add('hidden');
+        }
+
+        btnCancelEdit.addEventListener('click', resetForm);
+
+        // 최초 실행 시 목록 로드
+        renderCards();
+    </script>
+</body>
+</html>
